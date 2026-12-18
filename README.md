@@ -333,8 +333,16 @@ viewer copies the next picture behind the shown one (0.1 s) and then changes
 the roller over. Its timing is the PCW's 300 Hz interrupt, as CP/M's.
 
 The boot sector and its disc routines are CPC Lisp's, which load CPC Lisp on
-a real 8256. The slideshow has run in the ZEsarUX emulator (as an 8256 and an
-8512), but not yet on a real PCW.
+a real 8256.
+
+**Runs on a real PCW 8256** (Michael's, with 512 KB), from a 3" disc that
+PCWCOPY wrote on a CPC 464. It also runs in the ZEsarUX emulator, as an 8256
+and as an 8512. The first real run showed a lesson the emulator had hidden:
+the viewer read the PCW's 300 Hz counter (port &F4) with the interrupts off.
+ZEsarUX counts it that way, but the real machine left it standing, and the
+first scroll stopped after one line. The viewer now uses the 300 Hz interrupt
+as CP/M does. If a tick never comes, it counts one itself after about 1.5
+ticks, so even then the show would only run slower.
 
 ---
 
