@@ -15,9 +15,18 @@
 #          name=XXXXXXXX  the name on the disc (default: from the file name)
 #
 # A DATA disc holds 10 pictures. tools/build.py says if it is full.
+#
+# The same playlist makes PCW discs (tools/build.py --pcw), seven pictures a
+# disc; the mode is not used there, and three options are the PCW's own:
+#          effect=NAME    how the picture comes on: scroll, open, wipe,
+#                         dissolve, blinds or cut (default: each in turn)
+#          invert         light parts dark, dark parts lit
+#          atkinson       Atkinson dithering (on the CPC: fs)
+# A CPC mode 2 picture is wider than the PCW's screen: fit shows it whole
+# there (the CPC takes its own pixels as they are, fit or not).
 
 pictures/mycpc.jpg      10  0
-pictures/vecthead.png   12  2
+pictures/vecthead.png   12  2   fit
 pictures/emic4cpc.jpg    8  0   yalign=0.7
 pictures/ls15.jpg        8  0
 pictures/ls195.jpg       8  0

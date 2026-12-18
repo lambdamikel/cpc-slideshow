@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build slideshow discs for the Amstrad CPC.  GPL-3.
+"""Build slideshow discs for the Amstrad CPC -- or the Amstrad PCW.  GPL-3.
 
     tools/build.py                        the playlist in slides.txt
     tools/build.py my-playlist.txt        another playlist
@@ -20,6 +20,13 @@ with its own viewer and its share of the playlist. Every disc comes as .dsk
 to build/preview/.
 
 On the CPC:  RUN"SLIDES
+
+    --pcw                discs for the Amstrad PCW 8256/8512 (Schneider
+                         Joyce) instead: build/slideshow-pcw.dsk, seven
+                         pictures a disc, each 720 x 256 dots; the disc
+                         starts by itself (SHIFT+EXTRA+EXIT, or power on)
+    --effect cycle       the PCW's transitions: scroll, open, wipe, dissolve,
+                         blinds, cut, or cycle (through the first five)
 """
 import argparse, os, re, shlex, shutil, subprocess, sys
 
@@ -27,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import pic2cpc, mkcpcdisk                                    # noqa: E402
+import pic2pcw, mkpcwdisk                                    # noqa: E402
 
 RASM = os.environ.get('RASM') or next(
     (p for p in [os.popen('command -v rasm').read().strip(),
@@ -47,7 +55,8 @@ BAS_HEAD = """\
 
 def new_slide(src, defaults, where):
     return {'src': src, 'secs': defaults.secs, 'mode': defaults.mode,
-            'opts': list(defaults.opts), 'name': None, 'where': where}
+            'opts': list(defaults.opts), 'name': None, 'where': where,
+            'effect': defaults.effect}
 
 
 def parse_playlist(path, defaults):
@@ -69,12 +78,18 @@ def parse_playlist(path, defaults):
         for w in rest:
             if w == 'fit':
                 s['opts'].append('--fit')
-            elif w in ('bayer', 'none', 'fs'):
+            elif w in ('bayer', 'none', 'fs', 'atkinson'):
                 s['opts'] += ['--dither', w]
             elif w == 'noblack':
                 s['opts'].append('--no-black')
+            elif w == 'invert':
+                s['opts'].append('--invert')
             elif w.startswith('name='):
                 s['name'] = w[5:]
+            elif w.startswith('effect='):
+                s['effect'] = w[7:]
+                if s['effect'] not in PCW_EFFECTS and s['effect'] != 'cycle':
+                    sys.exit(f'{where}: no such effect {s["effect"]!r}')
             elif '=' in w:
                 k, v = w.split('=', 1)
                 s['opts'] += ['--' + k, v]
@@ -94,9 +109,10 @@ def scan_directory(path, defaults):
     return [new_slide(p, defaults, p) for p in pic2cpc.list_pictures(path)]
 
 
-def assemble(src, out):
+def assemble(src, out, inc=None):
     sym = out + '.sym'
-    log = subprocess.run([RASM, src, '-ob', out, '-s', '-sa', '-os', sym],
+    log = subprocess.run([RASM, src, '-ob', out, '-s', '-sa', '-os', sym]
+                         + (['-I', inc] if inc else []),
                          capture_output=True, text=True)
     # rasm reports a failed assembly on stdout and still exits 0.
     if log.returncode or re.search(r'error', log.stdout + log.stderr, re.I) or not os.path.exists(out):
@@ -132,16 +148,91 @@ def split_discs(slides, viewer_bytes):
     return discs
 
 
+# --- the PCW ------------------------------------------------------------------
+
+PCW_EFFECTS = {'cut': 0, 'scroll': 1, 'wipe': 2, 'blinds': 3, 'dissolve': 4, 'open': 5}
+PCW_CYCLE = ['scroll', 'open', 'wipe', 'dissolve', 'blinds']
+PCW_PER_DISC = mkpcwdisk.FREE // mkpcwdisk.Disc.blocks_for(pic2pcw.SIZE)    # 7
+
+
+def cpc_opts(opts):
+    """The PCW's own options left out, for a playlist that serves both."""
+    out, i = [], 0
+    while i < len(opts):
+        if opts[i] == '--invert':
+            i += 1
+        elif opts[i] == '--dither':
+            out += ['--dither', 'fs' if opts[i + 1] == 'atkinson' else opts[i + 1]]
+            i += 2
+        else:
+            out.append(opts[i])
+            i += 1
+    return out
+
+
+def playlist_inc(share):
+    lines = [f'pl_count:   db {len(share)}', 'pl_entries:']
+    for s in share:
+        base, ext = s['disc'].split('.')
+        lines += [f'    db "{base:8}{ext:3}"', f'    dw {s["secs"]}',
+                  f'    db {PCW_EFFECTS[s["fx"]]}                    ; {s["fx"]}']
+    return '\n'.join(lines) + '\n'
+
+
+def build_pcw(slides, a, build, stem):
+    work = os.path.join(build, 'pcw-disc')
+    prev = os.path.join(build, 'preview-pcw')
+    for d in (work, prev):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+    for f in os.listdir(build):                       # discs from a bigger set
+        if re.fullmatch(re.escape(stem) + r'(-\d+)?\.dsk', f):
+            os.remove(os.path.join(build, f))
+
+    taken = set()
+    for i, s in enumerate(slides):
+        s['disc'] = pic2cpc.disc_name(s['name'] or os.path.splitext(os.path.basename(s['src']))[0],
+                                      taken) + '.SPC'
+        args = pic2pcw.parser().parse_args([s['src'], s['disc']] + s['opts'])
+        s['bytes'] = pic2pcw.convert(s['src'], args)
+        s['fx'] = PCW_CYCLE[i % len(PCW_CYCLE)] if s['effect'] == 'cycle' else s['effect']
+        pic2pcw.render_screen(s['bytes']).save(os.path.join(prev, s['disc'][:-4].lower() + '.png'))
+        print(f"  {s['disc']:13} {s['secs']:5} s  {s['fx']:9} {os.path.basename(s['src'])}")
+
+    discs = [slides[i:i + PCW_PER_DISC] for i in range(0, len(slides), PCW_PER_DISC)]
+    for n, share in enumerate(discs, 1):
+        out = os.path.join(build, stem if len(discs) == 1 else f'{stem}-{n}')
+        here = os.path.join(work, os.path.basename(out))
+        os.makedirs(here)
+        open(os.path.join(here, 'playlist.inc'), 'w').write(playlist_inc(share))
+        code = assemble(os.path.join(ROOT, 'src', 'pcwview.asm'),
+                        os.path.join(here, 'pcwview.bin'), inc=here)
+        disc = mkpcwdisk.Disc()
+        disc.boot(code)
+        for s in share:
+            disc.add(s['disc'], s['bytes'])
+        open(out + '.dsk', 'wb').write(disc.dsk())
+        used = sum(mkpcwdisk.Disc.blocks_for(len(s['bytes'])) for s in share)
+        print(f'{out}.dsk: {len(share)} pictures, {used} of {mkpcwdisk.FREE} KB')
+    print(f'PCWVIEW.BIN: {len(code)} bytes.  On the PCW: the disc in, SHIFT+EXTRA+EXIT')
+
+
 def main():
-    ap = argparse.ArgumentParser(description='Build slideshow discs for the Amstrad CPC.')
+    ap = argparse.ArgumentParser(description='Build slideshow discs for the Amstrad CPC or PCW.')
     ap.add_argument('source', nargs='?', default=os.path.join(ROOT, 'slides.txt'),
                     help='a playlist, or a directory of pictures')
     ap.add_argument('-o', '--out', default=os.path.join(ROOT, 'build', 'slideshow'))
     ap.add_argument('--secs', type=int, default=10, help='seconds per picture (default 10)')
     ap.add_argument('--mode', default='auto', choices=('0', '1', '2', 'auto'))
     ap.add_argument('--fit', action='store_true', help='letterbox instead of crop')
-    ap.add_argument('--dither', default='fs', choices=('fs', 'bayer', 'none'))
+    ap.add_argument('--dither', default='fs', choices=('fs', 'bayer', 'none', 'atkinson'),
+                    help='atkinson: the PCW only')
+    ap.add_argument('--pcw', action='store_true', help='discs for the Amstrad PCW')
+    ap.add_argument('--effect', default='cycle', choices=['cycle'] + list(PCW_EFFECTS),
+                    help="the PCW's transition between pictures")
     a = ap.parse_args()
+    if a.pcw and a.out == ap.get_default('out'):
+        a.out += '-pcw'
     a.opts = (['--fit'] if a.fit else []) + ['--dither', a.dither]
 
     src = os.path.expanduser(a.source)
@@ -159,6 +250,9 @@ def main():
 
     build = os.path.dirname(os.path.abspath(a.out))
     stem = os.path.basename(a.out)
+    os.makedirs(build, exist_ok=True)
+    if a.pcw:
+        return build_pcw(slides, a, build, stem)
     work = os.path.join(build, 'disc')
     prev = os.path.join(build, 'preview')
     for d in (work, prev):
@@ -176,7 +270,7 @@ def main():
         s['disc'] = pic2cpc.disc_name(s['name'] or os.path.splitext(os.path.basename(s['src']))[0],
                               taken) + '.SCR'
         args = pic2cpc.parser().parse_args([s['src'], s['disc'], '--mode', str(s['mode'])]
-                                           + s['opts'])
+                                           + cpc_opts(s['opts']))
         scr, pal, mode = pic2cpc.convert(s['src'], args.mode, args.fit, args.dither,
                                          args.strength, args.black, args)
         s['bytes'] = pic2cpc.amsdos_header(s['disc'], 0xC000, len(scr)) + scr

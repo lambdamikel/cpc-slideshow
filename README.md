@@ -4,7 +4,8 @@
 for the exhibit table.** It loops through its pictures unattended, each one
 fading out through the CPC's half-intensity colours to black and the next
 fading in, with the next picture already loaded while the current one is on
-show. Turn your own directory of photos into CPC discs with one command.
+show. Turn your own directory of photos into CPC discs with one command —
+or [Amstrad PCW](#the-amstrad-pcw) discs, which start by themselves.
 
 ![The ten demo slides, as MAME shows them](docs/slides.png)
 
@@ -22,6 +23,7 @@ LambdaBoard.*
 - [Choosing order, times and modes: the playlist](#choosing-order-times-and-modes-the-playlist)
 - [Converting pictures without making a disc](#converting-pictures-without-making-a-disc)
 - [Modes and picture quality](#modes-and-picture-quality)
+- [The Amstrad PCW](#the-amstrad-pcw)
 - [How it works](#how-it-works)
 - [Running a disc in MAME](#running-a-disc-in-mame)
 - [Repository layout](#repository-layout)
@@ -228,6 +230,115 @@ cross-hatch instead of noise — some prefer it on gradients.
 
 ---
 
+## The Amstrad PCW
+
+The same playlist or directory also makes discs for the **Amstrad PCW 8256
+and 8512** (sold in Germany as the Schneider Joyce):
+
+    tools/build.py --pcw                         # the demo playlist
+    tools/build.py --pcw ~/Pictures/myshow       # a directory, as for the CPC
+
+```
+  MYCPC.SPC        10 s  scroll    mycpc.jpg
+  VECTHEAD.SPC     12 s  open      vecthead.png
+  ...
+build/slideshow-pcw-1.dsk: 7 pictures, 161 of 173 KB
+build/slideshow-pcw-2.dsk: 3 pictures, 69 of 173 KB
+```
+
+![The ten demo slides, as the PCW shows them](docs/slides-pcw.png)
+
+*The demo pictures as the PCW shows them: 720 x 256 dots, each lit or dark.*
+
+**The disc starts by itself**: put it in drive A and press
+**SHIFT+EXTRA+EXIT**, or switch on with it in. No CP/M is needed. The demo
+discs are [`disk/slideshow-pcw-1.dsk`](disk/slideshow-pcw-1.dsk) and
+[`-2.dsk`](disk/slideshow-pcw-2.dsk).
+
+- **Any key** shows the next picture.
+- **SHIFT+EXTRA+EXIT** starts the PCW again.
+
+**Seven pictures a disc.** The PCW's screen is 720 x 256 dots, 23 KB
+however simple the picture, and the 180K disc has 173 KB for files. More
+pictures are split over discs as on the CPC: `slideshow-pcw-1.dsk`, `-2`...
+At the start all of a disc's pictures are loaded into memory, which takes a
+while on a real drive. The first one is shown as soon as it is in, with a
+bar while it loads. After that the drive stops and the show never touches
+the disc again.
+
+**Transitions.** A PCW has no colours to fade through, but its screen
+hardware fetches each of its 256 lines from wherever a table in memory, the
+*roller RAM*, says. The viewer keeps two screens, the one shown and the one
+behind, and brings the next picture on by rewriting that table a line at a
+time:
+
+| effect | |
+|---|---|
+| `scroll` | the new picture rises from below and pushes the old one off the top (the screen's origin register, a line a tick) |
+| `open` | from the middle line outwards |
+| `wipe` | from the top down |
+| `dissolve` | line by line, in a scrambled order |
+| `blinds` | sixteen bands, filled from their tops at once |
+| `cut` | at once |
+
+![The transitions half way, in ZEsarUX](docs/transitions-pcw.png)
+
+*Half way through each transition, captured from the emulated PCW's memory.*
+
+Each takes under a second. By default they come in turn; `--effect wipe`
+chooses one for every picture, and `effect=open` on a playlist line for one
+picture.
+
+**Pictures.** Each is turned grey, cropped (or letterboxed with `fit`) to the
+screen's shape, and dithered to two levels. A PCW dot is about twice as tall
+as it is wide, so the screen shows as 720 x 512 square dots would, 1.41 times
+as wide as tall. The playlist's options work as for the CPC (`fit`, `xalign`,
+`yalign`, `contrast`, `autocontrast`, `sharpen`, `fs`, `bayer`, `none`; the
+mode and `saturation` are not used). Three are the PCW's own:
+
+| option | |
+|---|---|
+| `effect=NAME` | this picture's transition |
+| `atkinson` | Atkinson dithering: lighter and crisper than Floyd-Steinberg; on the CPC it is `fs` |
+| `invert` | light parts dark and dark parts lit |
+
+`build/preview-pcw/` has what the PCW will show. A picture that is already
+PCW dots (720 x 256, or 720 x 512 line-doubled, in two colours) goes across
+dot for dot. So does a 23040-byte PCW screen file, such as the `.SPC`
+pictures of the PCW's *Demo Slideshow* disc. A CPC mode 2 picture is wider
+than the PCW's screen: `fit` shows it whole there, and the CPC ignores `fit`
+for its own pixels (the demo's vector head).
+
+[`tools/pic2pcw.py`](tools/pic2pcw.py) converts without making a disc:
+
+    tools/pic2pcw.py photo.jpg PHOTO.SPC --preview photo.png
+    tools/pic2pcw.py ~/Pictures/myshow out/ --dither atkinson
+
+A `.SPC` file is the screen's 23040 bytes in the order the PCW keeps them:
+32 character rows of 720 bytes; in a row, 90 columns of 8 bytes, one for each
+of the row's lines; bit 7 the leftmost dot.
+
+**Onto a real disc.** The `.dsk` goes into an emulator, or onto a Gotek's
+stick if the PCW has one. For a real 3" disc, a CPC with two drives can write
+it: [PCWCOPY](https://github.com/lambdamikel/cpc-lisp-machine-os/tree/main/discs/pcw)
+from CPC Lisp, with the image on a Gotek as drive B and the disc in A.
+
+**How it works.** [`src/pcwview.asm`](src/pcwview.asm) is a boot sector and
+a viewer of under 2 KB. [`tools/mkpcwdisk.py`](tools/mkpcwdisk.py) puts them
+on track 0 and the pictures after it, as ordinary CP/M files, so CP/M's `DIR`
+lists them. The PCW's boot program loads the boot sector. That loads the
+viewer, which reads the directory and loads every picture into blocks 5-15 of
+the RAM, which even an 8256 has. The two screens are in blocks 1-4. The
+viewer copies the next picture behind the shown one (0.1 s) and then changes
+the roller over. Its timing is the PCW's 300 Hz counter, read with the
+interrupts off.
+
+The boot sector and its disc routines are CPC Lisp's, which load CPC Lisp on
+a real 8256. The slideshow has run in the ZEsarUX emulator (as an 8256 and an
+8512), but not yet on a real PCW.
+
+---
+
 ## How it works
 
 [`src/view.asm`](src/view.asm) is a 472-byte Z80 viewer at `&8000`, and
@@ -325,13 +436,17 @@ the pictures stayed up for their playlist times there too.
 ## Repository layout
 
 ```
-disk/            the demo disc: slideshow.dsk and slideshow.hfe
+disk/            the demo disc: slideshow.dsk and slideshow.hfe;
+                 the PCW's: slideshow-pcw-1.dsk, slideshow-pcw-2.dsk
 pictures/        the demo pictures
 slides.txt       the demo playlist
 src/view.asm     the Z80 viewer
-tools/build.py   playlist or directory -> disc images
+src/pcwview.asm  the PCW's boot sector and viewer
+tools/build.py   playlist or directory -> disc images (--pcw: the PCW's)
 tools/pic2cpc.py picture or directory -> .SCR files
+tools/pic2pcw.py picture or directory -> PCW .SPC files
 tools/mkcpcdisk.py  AMSDOS DATA disc, as .dsk and .hfe
+tools/mkpcwdisk.py  PCW 180K boot disc, as .dsk
 tools/amsdos.py  AMSDOS header for a binary
 tools/run.sh     run a disc in MAME: windowed with RUN"SLIDES typed, or headless
 emu/show.lua     MAME script: drive the slideshow, log it, snapshot it
@@ -342,6 +457,7 @@ build/           what tools/build.py makes (not in git)
 To update the demo disc after changing `slides.txt`:
 
     tools/build.py && cp build/slideshow.dsk build/slideshow.hfe disk/
+    tools/build.py --pcw && cp build/slideshow-pcw-*.dsk disk/
 
 Tools found on `PATH`, or set `RASM`, `MAME` and `CPCROMS` (the directory with
 the CPC ROM sets for MAME).
@@ -352,6 +468,9 @@ the CPC ROM sets for MAME).
 
 - The slideshow, the converter and this README: **Claude Code** (Claude Opus 5),
   2026, working with Michael.
+- The PCW version: **Claude Code** (Claude Opus 5.5), 2026. Its boot sector
+  and `tools/mkpcwdisk.py` are from
+  [CPC Lisp](https://github.com/lambdamikel/cpc-lisp-machine-os)'s PCW port.
 - `tools/mkcpcdisk.py` and `tools/amsdos.py` are from
   [LambdaSpeak 4](https://github.com/lambdamikel/lambdaspeak4), with the
   sector interleave added here.
