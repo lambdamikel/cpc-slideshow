@@ -32,8 +32,11 @@
 ;;            sector (&3000); the keyboard (its last 16 bytes)
 ;;   block 4  screen 1, rows 22-31     blocks 5-15  the pictures
 ;;
-;; Timing is the 300 Hz counter (&F4), read with the interrupts off.  Any
-;; key shows the next picture at once.
+;; Timing is the 300 Hz interrupt (IM 1), as CP/M and CPC Lisp have it: its
+;; routine reads the ticks from &F4.  (Read with the interrupts off, that
+;; counter counted in ZEsarUX but stood still on a real 8256.)  The disc
+;; routines turn the interrupts off; vw_tick turns them on again.  Any key
+;; shows the next picture at once.
 
 P_FDCST     equ #00             ; the uPD765: main status, data
 P_FDCDAT    equ #01
@@ -45,6 +48,7 @@ P_ORIGIN    equ #F6             ; the roller line at the top of the screen
 P_VIDEO     equ #F7             ; bit 6 the screen on, bit 7 inverse
 P_SYS       equ #F8             ; read: bit 5 the controller's interrupt
 SC_REBOOT   equ 1
+SC_FDCNONE  equ 4               ; the controller's interrupts nowhere: polled
 SC_TCON     equ 5               ; the controller's terminal count on, off
 SC_TCOFF    equ 6
 SC_MOTOFF   equ 10
@@ -277,6 +281,15 @@ bs_end:
 vw_start:
     di
     ld sp,STACK
+    ld a,SC_FDCNONE             ; the controller polled (bit 5 of &F8), never
+    out (P_SYS),a               ;   an interrupt
+    ld a,#C3                    ; the 300 Hz interrupt: IM 1, vw_int
+    ld (#0038),a
+    ld hl,vw_int
+    ld (#0039),hl
+    im 1
+    xor a
+    ld (ticks),a
     call vw_tables
     xor a
     call vw_clear               ; both screens blank,
@@ -319,7 +332,9 @@ vw_start:
 .loaded:
     ld a,SC_MOTOFF
     out (P_SYS),a
-    in a,(P_TICKS)              ; (the ticks so far: none)
+    di
+    xor a                       ; (the ticks so far: none)
+    ld (ticks),a
 .show:
     ld a,(cur)                  ; this picture's seconds,
     call vw_entry
@@ -975,13 +990,50 @@ tr_line:
 ;; ---------------------------------------------------------------------------
 ;; TIME AND KEYS
 
-;; vw_tick: wait for the next 300 Hz tick -> A = how many passed.  Keeps
-;; BC, DE, HL.
+;; vw_tick: wait for the next 300 Hz tick -> A = how many passed.  The
+;; interrupts on.  If none comes in some 1.5 ticks (400 rounds of 50
+;; T-states), that counts as one: a PCW whose interrupt never came would
+;; show slowly, but not stand still.  Keeps BC, DE, HL.
 vw_tick:
+    push hl
+    ld hl,400
+    ei
+.w:
+    ld a,(ticks)
+    or a
+    jr nz,.got
+    dec hl
+    ld a,h
+    or l
+    jr nz,.w
+    inc a                       ; (none came: one)
+    pop hl
+    ret
+.got:
+    di
+    ld a,(ticks)
+    push af
+    xor a
+    ld (ticks),a
+    pop af
+    ei
+    pop hl
+    ret
+
+;; vw_int: the interrupt (IM 1, at &0038): reading &F4 answers it and gives
+;; the ticks since it was last read
+vw_int:
+    push af
+    push hl
     in a,(P_TICKS)
     and 15
-    jr z,vw_tick
-    ret
+    ld hl,ticks
+    add a,(hl)
+    ld (hl),a
+    pop hl
+    pop af
+    ei
+    reti
 
 ;; vw_wait: DE = seconds -> back after them, or at once when a key goes
 ;; down (one already down at the start must be let go first)
@@ -1040,6 +1092,7 @@ front:      db 0                ; the screen shown, 0 or 1
 back:       db 0                ;   and the one behind
 bar:        db 0                ; the loading bar's cells
 kprev:      db 0                ; a key was down at the last look
+ticks:      db 0                ; 300 Hz ticks not yet taken (vw_int)
 ld_pic:     db 0
 ld_ext:     db 0
 ld_found:   db 0

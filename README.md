@@ -330,8 +330,7 @@ lists them. The PCW's boot program loads the boot sector. That loads the
 viewer, which reads the directory and loads every picture into blocks 5-15 of
 the RAM, which even an 8256 has. The two screens are in blocks 1-4. The
 viewer copies the next picture behind the shown one (0.1 s) and then changes
-the roller over. Its timing is the PCW's 300 Hz counter, read with the
-interrupts off.
+the roller over. Its timing is the PCW's 300 Hz interrupt, as CP/M's.
 
 The boot sector and its disc routines are CPC Lisp's, which load CPC Lisp on
 a real 8256. The slideshow has run in the ZEsarUX emulator (as an 8256 and an
